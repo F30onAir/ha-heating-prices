@@ -167,7 +167,7 @@ Vergleich zu den letzten 12 Monaten).“*
 | Flüssiggas (Autogas) | [EU Weekly Oil Bulletin](https://energy.ec.europa.eu/data-and-analysis/weekly-oil-bulletin_en) (Europäische Kommission) | wöchentlich | Wiedergabe mit Quellenangabe erlaubt |
 
 Die Integration fragt die Quellen alle 6 Stunden ab. Die große Historie des Oil Bulletin
-(ca. 4,5 MB) wird höchstens einmal im Monat geladen.
+(ca. 4,5 MB) wird nur einmal im Monat geladen und zusätzlich, wenn eine Woche fehlt.
 
 **Warum keine tagesaktuellen Händlerpreise?** Portale wie HeizOel24 oder HeizPellets24
 verbieten in ihren AGB den automatisierten Abruf. Diese Integration nutzt deshalb nur

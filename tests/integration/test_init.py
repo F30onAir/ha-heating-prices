@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -13,6 +13,7 @@ from homeassistant.const import ATTR_ATTRIBUTION, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
+import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.typing import WebSocketGenerator
 
@@ -35,7 +36,10 @@ from custom_components.heating_prices.const import (
 from custom_components.heating_prices.diagnostics import (
     async_get_config_entry_diagnostics,
 )
+from custom_components.heating_prices.providers import PriceSeries
 from custom_components.heating_prices.providers.tecson import DailyPrice
+
+from .conftest import oil_history, oil_latest
 
 
 def entity_id(hass: HomeAssistant, entry: MockConfigEntry, unique: str) -> str:
@@ -193,6 +197,53 @@ async def test_adding_lpg_loads_its_history(
     assert await hass.config_entries.async_reload(config_entry.entry_id)
     await hass.async_block_till_done(wait_background_tasks=True)
     mock_client.bulletin_history.assert_not_awaited()
+
+
+def oil_series(*points: tuple[date, float]) -> PriceSeries:
+    """Heating oil prices of single weeks."""
+    series = oil_latest()
+    series.points = list(points)
+    return series
+
+
+@pytest.mark.parametrize(
+    ("history", "previous_price"),
+    [
+        (oil_history(), 171.0),
+        # There was no bulletin in the weeks in between.
+        (oil_series((date(2026, 10, 5), 169.0)), 169.0),
+    ],
+)
+async def test_missed_weeks_are_loaded_once(
+    hass: HomeAssistant,
+    freezer: FrozenDateTimeFactory,
+    mock_client: AsyncMock,
+    config_entry: MockConfigEntry,
+    *,
+    history: PriceSeries,
+    previous_price: float,
+) -> None:
+    """A gap before the latest price is filled from the history, with one download."""
+    freezer.move_to("2026-10-08")
+    mock_client.heating_oil_latest.return_value = oil_series((date(2026, 10, 5), 169.0))
+    mock_client.bulletin_history.side_effect = None
+    mock_client.bulletin_history.return_value = {
+        FUEL_OIL: oil_series((date(2026, 9, 28), 168.0))
+    }
+    await setup(hass, config_entry)
+    mock_client.bulletin_history.assert_awaited_once()
+
+    freezer.move_to("2026-10-29")
+    mock_client.heating_oil_latest.return_value = oil_latest()
+    mock_client.bulletin_history.return_value = {FUEL_OIL: history}
+    for _ in range(2):
+        await config_entry.runtime_data.async_refresh()
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert mock_client.bulletin_history.await_count == 2
+    oil = hass.states.get(entity_id(hass, config_entry, "heating_oil_price"))
+    assert oil is not None and float(oil.state) == 175.01
+    assert oil.attributes["previous_price"] == previous_price
 
 
 async def test_deselected_fuel_is_removed(

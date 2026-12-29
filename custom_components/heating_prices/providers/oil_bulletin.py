@@ -14,7 +14,7 @@ from collections.abc import Iterable
 from datetime import date
 
 from . import ParseError, PriceSeries
-from .xlsx import excel_date, iter_rows
+from .xlsx import CellValue, excel_date, iter_rows
 
 LATEST_URL = (
     "https://energy.ec.europa.eu/document/download/"
@@ -53,6 +53,18 @@ def _to_price_per_100l(value: float) -> float:
     return round(value / _LITRES_PER_UNIT * _PER_LITRES, 2)
 
 
+def _date(value: CellValue | None) -> date | None:
+    """Read a date cell, which the bulletin writes as an Excel date or ISO text."""
+    if isinstance(value, float):
+        return excel_date(value)
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value.strip()[:10])
+        except ValueError:
+            return None
+    return None
+
+
 def _series(points: list[tuple[date, float]], product: str) -> PriceSeries:
     if not points:
         raise ParseError(f"No {product} prices found for this country")
@@ -88,10 +100,9 @@ def parse_latest(
         raise ParseError(f"Column for {product} not found")
 
     units = next(rows, {})
-    stamp = units.get(0)
-    if not isinstance(stamp, float):
+    published = _date(units.get(0))
+    if published is None:
         raise ParseError("Publication date not found")
-    published = excel_date(stamp)
 
     for row in rows:
         label = row.get(0)
@@ -122,13 +133,13 @@ def parse_histories(
 
     points: dict[str, list[tuple[date, float]]] = {p: [] for p in columns.values()}
     for row in rows:
-        stamp = row.get(0)
-        if not isinstance(stamp, float):
+        week = _date(row.get(0))
+        if week is None:
             continue
         for column, product in columns.items():
             value = row.get(column)
             if isinstance(value, float) and value > 0:
-                points[product].append((excel_date(stamp), _to_price_per_100l(value)))
+                points[product].append((week, _to_price_per_100l(value)))
 
     series = {p: _series(values, p) for p, values in points.items() if values}
     if not series:

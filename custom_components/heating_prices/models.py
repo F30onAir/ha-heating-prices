@@ -242,6 +242,10 @@ class FuelPrice:
         """Price of the previous period."""
         return self.history[-2][1] if len(self.history) > 1 else None
 
+    def missed_period(self, interval: timedelta) -> bool:
+        """Whether the previous price is older than one publication interval."""
+        return len(self.history) > 1 and self.period - self.history[-2][0] > interval
+
     @property
     def change_pct(self) -> float | None:
         """Change against the previous period in percent."""

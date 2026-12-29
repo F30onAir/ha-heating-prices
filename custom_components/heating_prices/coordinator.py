@@ -34,6 +34,7 @@ from .const import (
     FUEL_LPG,
     FUEL_OIL,
     FUEL_PELLETS,
+    OIL_BULLETIN_INTERVAL,
     OIL_HISTORY_MAX_AGE,
     OWN_PRICE_KEYS,
     PELLET_REGION_NATIONAL,
@@ -259,19 +260,26 @@ class HeatingPricesCoordinator(DataUpdateCoordinator[dict[str, FuelPrice]]):
         self.last_fetched = dt_util.utcnow()
         await self._store.async_save(self._cache)
         bulletin = {fuel: data[fuel] for fuel in BULLETIN_FUELS if fuel in data}
-        if bulletin and self._history_outdated(list(bulletin)):
+        if bulletin and self._history_outdated(bulletin):
             self._schedule_history(bulletin)
         return data
 
-    def _history_outdated(self, fuels: list[str]) -> bool:
+    def _history_outdated(self, prices: dict[str, FuelPrice]) -> bool:
         stored = self._cache.get("oil_history")
         if not stored or stored.get("country") != self.country:
             return True
         # Caches written before LPG was added only cover heating oil.
-        if not set(fuels) <= set(stored.get("fuels", [FUEL_OIL])):
+        if not set(prices) <= set(stored.get("fuels", [FUEL_OIL])):
             return True
         fetched = dt_util.parse_datetime(stored.get("fetched", ""))
-        return fetched is None or dt_util.utcnow() - fetched > OIL_HISTORY_MAX_AGE
+        if fetched is None or dt_util.utcnow() - fetched > OIL_HISTORY_MAX_AGE:
+            return True
+        # Without the week before, the change would refer to an older price. A
+        # history read since then has that week, unless there was no bulletin.
+        return any(
+            price.missed_period(OIL_BULLETIN_INTERVAL) and fetched.date() < price.period
+            for price in prices.values()
+        )
 
     def _schedule_history(self, prices: dict[str, FuelPrice]) -> None:
         """Load the long Oil Bulletin history in the background, it takes a while."""

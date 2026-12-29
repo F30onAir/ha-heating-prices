@@ -36,6 +36,35 @@ def test_latest_other_countries(country: str, price: float) -> None:
     assert parse_latest(LATEST, country).latest[1] == price
 
 
+def _latest_workbook(stamp: object) -> bytes:
+    return build_xlsx(
+        {
+            "Sheet1": [
+                ["in EUR", " Heating gas oil Heizöl (II)", "LPG motor fuel"],
+                [stamp, "1000 l", "1000 l"],
+                ["Germany", 1580.4, 1159.0],
+            ]
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "stamp", [46377, "2026-12-21", " 2026-12-21 ", "2026-12-21 00:00:00"]
+)
+def test_latest_date_formats(stamp: object) -> None:
+    """Since December 2026 the bulletin writes its date as text."""
+    content = _latest_workbook(stamp)
+    assert parse_latest(content, "DE").points == [(date(2026, 12, 21), 158.04)]
+    assert parse_latest(content, "DE", LPG).points == [(date(2026, 12, 21), 115.9)]
+
+
+@pytest.mark.parametrize("stamp", [None, "n/a", "21 December"])
+def test_latest_without_readable_date(stamp: object) -> None:
+    """A price without a date is not used."""
+    with pytest.raises(ParseError, match="Publication date"):
+        parse_latest(_latest_workbook(stamp), "DE")
+
+
 def test_latest_country_without_heating_oil() -> None:
     """The Netherlands report no heating oil price."""
     with pytest.raises(ParseError):
@@ -114,6 +143,24 @@ def test_histories_reads_products_together() -> None:
     ]
     assert histories[LPG].extra == {"price_basis": "motor_fuel"}
     assert len(histories[HEATING_OIL].points) == 3
+
+
+def test_histories_with_text_dates() -> None:
+    """The history is read with text dates as well, header rows are skipped."""
+    content = build_xlsx(
+        {
+            "Prices with taxes": [
+                ["Consumer prices", "DE_price_with_tax_heating_oil"],
+                ["Date", "1000 l"],
+                ["2026-12-21", 1580.4],
+                [46370, 1562.0],
+            ]
+        }
+    )
+    assert parse_history(content, "DE").points == [
+        (date(2026, 12, 14), 156.2),
+        (date(2026, 12, 21), 158.04),
+    ]
 
 
 def test_histories_skips_products_without_prices() -> None:
